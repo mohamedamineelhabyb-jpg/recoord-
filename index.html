@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="UTF-8">
+<title>Light Screen Recorder Ultimate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body { font-family: Arial, sans-serif; background: #0e0e0e; color: #fff; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+.box { background: #1b1b1b; padding: 16px; border-radius: 14px; width: 400px; box-shadow: 0 10px 30px rgba(0,0,0,.5); position: relative; }
+.header { text-align: center; font-size: 12px; margin-bottom: 6px; }
+h2 { text-align: center; font-size: 16px; margin: 4px 0; }
+.row { display: flex; gap: 8px; margin: 8px 0; align-items: center; }
+label { font-size: 13px; flex: 1; }
+select, input[type=checkbox] { flex: 1; }
+button { width: 100%; padding: 10px; border: 0; border-radius: 10px; font-size: 15px; cursor: pointer; }
+#start { background: #2ecc71; color: #000; }
+#stop { background: #e74c3c; color: #fff; margin-top: 6px; }
+.status { font-size: 12px; opacity: .8; margin-top: 6px; text-align: center; }
+#timer { font-size: 13px; text-align: center; margin-top: 6px; }
+#faceCam { position: absolute; width: 200px; height: 150px; top: 20px; right: 20px; border: 2px solid #fff; cursor: move; z-index: 1000; background: #000; resize: both; overflow: hidden; }
+</style>
+</head>
+<body>
+<div class="box">
+<div class="header">💻🇲🇦 تم برمجة تطبيق من طرف محمد أمين الحبيب 🇲🇦💻</div>
+<h2>Screen Recorder</h2>
+<div class="row">
+<label>FPS / Hz</label>
+<select id="fps">
+<option>30</option>
+<option>60</option>
+<option selected>120</option>
+<option>144</option>
+<option>240</option>
+</select>
+</div>
+<div class="row">
+<label>جودة الفيديو</label>
+<select id="quality">
+<option value="q360">360p</option>
+<option value="q480">480p</option>
+<option value="q720">720p</option>
+<option value="q1080">1080p</option>
+<option value="q1440">1440p</option>
+<option value="q2160">4K</option>
+</select>
+</div>
+<div class="row">
+<label><input type="checkbox" id="mic"> 🎤 ميكروفون</label>
+<label><input type="checkbox" id="internalAudio"> 🔊 صوت داخلي</label>
+<label><input type="checkbox" id="cam"> 📷 FaceCam</label>
+</div>
+<button id="chooseFolder">📁 اختر مجلد الحفظ</button>
+<button id="start">▶ بدء التسجيل</button>
+<button id="stop" disabled>⏹ إيقاف</button>
+<div class="status" id="status">جاهز</div>
+<div id="timer">00:00:00</div>
+</div>
+<video id="faceCam" autoplay muted playsinline style="display:none;"></video>
+<script>
+let recorder, chunks=[], screenStream, micStream, camStream, internalAudioStream;
+let saveDirHandle=null;
+let timerInterval=null, seconds=0;
+const fpsSel=document.getElementById('fps');
+const qualitySel=document.getElementById('quality');
+const camChk=document.getElementById('cam');
+const micChk=document.getElementById('mic');
+const internalAudioChk=document.getElementById('internalAudio');
+const startBtn=document.getElementById('start');
+const stopBtn=document.getElementById('stop');
+const statusEl=document.getElementById('status');
+const chooseFolderBtn=document.getElementById('chooseFolder');
+const timerEl=document.getElementById('timer');
+const faceCamEl=document.getElementById('faceCam');
+
+function setStatus(t){statusEl.textContent=t}
+chooseFolderBtn.onclick=async()=>{
+try{
+if(window.showDirectoryPicker){
+saveDirHandle=await window.showDirectoryPicker();
+setStatus('تم اختيار المجلد');
+}else{alert('المتصفح لا يدعم اختيار المجلد');}
+}catch(e){console.error(e); setStatus('فشل اختيار المجلد');}
+}
+
+function generateFileName(){
+const d=new Date();
+return `record_${d.getFullYear()}${(d.getMonth()+1).toString().padStart(2,'0')}${d.getDate().toString().padStart(2,'0')}_${d.getHours().toString().padStart(2,'0')}${d.getMinutes().toString().padStart(2,'0')}${d.getSeconds().toString().padStart(2,'0')}.webm`;
+}
+
+function startTimer(){
+seconds=0;
+timerInterval=setInterval(()=>{
+seconds++;
+const h=Math.floor(seconds/3600).toString().padStart(2,'0');
+const m=Math.floor((seconds%3600)/60).toString().padStart(2,'0');
+const s=(seconds%60).toString().padStart(2,'0');
+timerEl.textContent=`${h}:${m}:${s}`;
+},1000);
+}
+
+function stopTimer(){clearInterval(timerInterval); timerEl.textContent='00:00:00';}
+
+startBtn.onclick=async()=>{
+try{
+const fps=Number(fpsSel.value);
+const quality=qualitySel.value;
+setStatus('جاري طلب الإذن...');
+let videoConstraints={frameRate:{ideal:fps,max:fps}};
+switch(quality){
+ case 'q360': videoConstraints.width={ideal:640}; videoConstraints.height={ideal:360}; break;
+ case 'q480': videoConstraints.width={ideal:854}; videoConstraints.height={ideal:480}; break;
+ case 'q720': videoConstraints.width={ideal:1280}; videoConstraints.height={ideal:720}; break;
+ case 'q1080': videoConstraints.width={ideal:1920}; videoConstraints.height={ideal:1080}; break;
+ case 'q1440': videoConstraints.width={ideal:2560}; videoConstraints.height={ideal:1440}; break;
+ case 'q2160': videoConstraints.width={ideal:3840}; videoConstraints.height={ideal:2160}; break;
+}
+
+screenStream=await navigator.mediaDevices.getDisplayMedia({video:videoConstraints, audio:false});
+if(micChk.checked) micStream=await navigator.mediaDevices.getUserMedia({audio:true});
+if(internalAudioChk.checked){
+internalAudioStream=await navigator.mediaDevices.getUserMedia({audio:true});
+}
+if(camChk.checked){
+camStream=await navigator.mediaDevices.getUserMedia({video:true});
+faceCamEl.srcObject=camStream; faceCamEl.style.display='block';
+}
+
+const mixedStream=new MediaStream();
+screenStream.getTracks().forEach(t=>mixedStream.addTrack(t));
+if(micStream) micStream.getAudioTracks().forEach(t=>mixedStream.addTrack(t));
+if(internalAudioStream) internalAudioStream.getAudioTracks().forEach(t=>mixedStream.addTrack(t));
+if(camStream) camStream.getAudioTracks().forEach(t=>mixedStream.addTrack(t));
+
+recorder=new MediaRecorder(mixedStream,{mimeType:'video/webm;codecs=vp9'});
+chunks=[];
+recorder.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+recorder.onstop=async()=>{
+const blob=new Blob(chunks,{type:'video/webm'});
+const fileName=generateFileName();
+try{
+if(saveDirHandle){
+const fileHandle=await saveDirHandle.getFileHandle(fileName,{create:true});
+const writable=await fileHandle.createWritable();
+await writable.write(blob); await writable.close();
+}else{
+const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=fileName; a.click();
+}
+}catch(e){console.error(e);}
+[screenStream,micStream,internalAudioStream,camStream].forEach(s=>s&&s.getTracks().forEach(t=>t.stop()));
+faceCamEl.style.display='none';
+setStatus('تم الحفظ');
+stopTimer();
+};
+recorder.start();
+startBtn.disabled=true; stopBtn.disabled=false;
+setStatus('جاري التسجيل');
+startTimer();
+}catch(e){console.error(e); setStatus('خطأ أثناء التسجيل');}
+};
+
+stopBtn.onclick=()=>{recorder&&recorder.state!=='inactive'&&recorder.stop(); startBtn.disabled=false; stopBtn.disabled=true};
+
+let isDragging=false, offsetX=0, offsetY=0;
+faceCamEl.onmousedown=e=>{isDragging=true; offsetX=e.offsetX; offsetY=e.offsetY;};
+document.onmouseup=()=>{isDragging=false;};
+document.onmousemove=e=>{
+if(isDragging){
+faceCamEl.style.left=(e.clientX-offsetX)+'px';
+faceCamEl.style.top=(e.clientY-offsetY)+'px';
+}
+};
+</script>
+</body>
+</html>
